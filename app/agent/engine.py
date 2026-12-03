@@ -17,11 +17,12 @@ import re as _re
 import time
 from typing import AsyncGenerator, Optional
 
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.config.app_settings import llm_settings
 from app.agent.tools.registry import build_agent_tools, build_agent_tools_async
-from app.agent.graph import build_supervisor_graph, _extract_text
+from app.agent.graph import build_supervisor_graph, _extract_text, is_user_question
 from app.retrieval.base import Retriever
 
 _log = logging.getLogger(__name__)
@@ -67,39 +68,61 @@ def _default_retriever() -> Retriever:
     return build_retriever()
 
 
+def _initial_state(question: str) -> dict:
+    """Input mỗi turn: câu hỏi mới + reset các bộ đếm/task của turn."""
+    return {
+        "messages": [HumanMessage(content=question)],
+        "agent_hops": 0,
+        "retry_count": 0,
+        "task": None,
+    }
+
+
+def _current_turn(all_msgs: list) -> list:
+    """Messages từ câu hỏi user cuối cùng trở đi (bỏ lịch sử cũ của MemorySaver)."""
+    start = max((i for i, m in enumerate(all_msgs) if is_user_question(m)), default=0)
+    return all_msgs[start:]
+
+
+def _final_answer(all_msgs: list) -> str:
+    """Câu trả lời cuối của TURN HIỆN TẠI.
+
+    Thứ tự ưu tiên: supervisor không trivial → bất kỳ agent nào không trivial
+    → supervisor dù trivial. Chỉ xét turn hiện tại, nên không bao giờ trả nhầm
+    câu trả lời của lượt trước.
+    """
+    finals = [
+        (getattr(m, "name", None) in ("supervisor", "", None), _strip_thinking(_extract_text(m.content)))
+        for m in reversed(_current_turn(all_msgs))
+        if isinstance(m, AIMessage) and not m.tool_calls
+    ]
+    supervisor = [text for is_sup, text in finals if is_sup]
+    return (
+        next((t for t in supervisor if not _is_trivial(t)), None)
+        or next((t for _, t in finals if not _is_trivial(t)), None)
+        or next((t for t in supervisor if t), "")
+    )
+
+
 def _build_steps_for_turn(all_msgs: list) -> list:
     """Xây dựng danh sách steps chỉ cho TURN HIỆN TẠI.
 
-    - Chỉ lấy messages từ HumanMessage cuối cùng trở đi (bỏ qua lịch sử cũ của MemorySaver).
     - ToolMessage được gán cho agent đã gọi tool (AIMessage trước nó),
       không dùng msg.name vì ToolMessage.name = tên tool, không phải tên agent.
-    - HumanMessage bắt đầu bằng [VALIDATOR] → step type "validate" (không bỏ qua).
+    - HumanMessage ``[VALIDATOR]`` → step type "validate"; câu hỏi user bị bỏ qua.
     """
-    from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
-
-    # Tìm vị trí bắt đầu turn hiện tại = HumanMessage cuối cùng
-    turn_start = 0
-    for i, msg in enumerate(all_msgs):
-        if isinstance(msg, HumanMessage):
-            content = _extract_text(getattr(msg, "content", ""))
-            if not content.startswith("[VALIDATOR]"):
-                turn_start = i
-
     steps: list = []
     last_ai_agent = ""   # agent gọi tool gần nhất — dùng để gán cho ToolMessage
 
-    for msg in all_msgs[turn_start:]:
+    for msg in _current_turn(all_msgs):
         if isinstance(msg, HumanMessage):
-            # [VALIDATOR] guidance lines → emit as validate step (Req 8.8)
-            content = _extract_text(getattr(msg, "content", ""))
-            if content.startswith("[VALIDATOR]"):
+            if not is_user_question(msg):
                 steps.append({
                     "type": "validate",
                     "agent": "validator",
                     "tool": "",
-                    "content": content,
+                    "content": _extract_text(msg.content),
                 })
-            # All other HumanMessages (the user's question) are skipped.
             continue
 
         agent_name = getattr(msg, "name", "") or ""
@@ -263,59 +286,16 @@ class ReActAgentEngine:
         if not question or not question.strip():
             raise ValueError("question must be non-empty")
 
-        from langchain_core.messages import HumanMessage, AIMessage
-
         config = {"configurable": {"thread_id": thread_id}}
         t0 = time.perf_counter()
-        result = await self.graph.ainvoke(
-            {
-                "messages": [HumanMessage(content=question)],
-                "agent_hops": 0,
-                "last_grade": None,
-                "retry_count": 0,
-                "rewritten_query": None,
-            },
-            config=config,
-        )
+        result = await self.graph.ainvoke(_initial_state(question), config=config)
         time_response = round(time.perf_counter() - t0, 3)
         msgs = result["messages"]
 
-        answer = ""
-        # Pass 1: supervisor message ưu tiên — nhưng bỏ qua nếu trivial (dấu chấm, v.v.)
-        for msg in reversed(msgs):
-            if (isinstance(msg, AIMessage)
-                    and not msg.tool_calls
-                    and getattr(msg, "name", "") in ("supervisor", "", None)):
-                candidate = _strip_thinking(_extract_text(msg.content))
-                if candidate and not _is_trivial(candidate):
-                    answer = candidate
-                    break
-        # Pass 2: fallback sub-agent — lấy message dài nhất có nội dung thực
-        if not answer:
-            for msg in reversed(msgs):
-                if isinstance(msg, AIMessage) and not msg.tool_calls:
-                    candidate = _strip_thinking(_extract_text(msg.content))
-                    if candidate and not _is_trivial(candidate):
-                        answer = candidate
-                        break
-        # Pass 3: last resort — lấy bất kỳ supervisor message nào dù trivial
-        if not answer:
-            for msg in reversed(msgs):
-                if (isinstance(msg, AIMessage)
-                        and not msg.tool_calls
-                        and getattr(msg, "name", "") in ("supervisor", "", None)):
-                    candidate = _strip_thinking(_extract_text(msg.content))
-                    if candidate:
-                        answer = candidate
-                        break
-
-        # Build steps cho turn hiện tại (lọc khỏi history cũ của MemorySaver)
+        # all_steps luôn được build (lưu DB); api_steps chỉ trả khi include_steps=True
         all_steps = _build_steps_for_turn(msgs)
-
-        # api_steps: trả cho client (chỉ khi include_steps=True)
-        # all_steps: luôn được build — dùng để lưu DB
         api_steps = all_steps if include_steps else []
-        return (answer, api_steps, all_steps, time_response)
+        return (_final_answer(msgs), api_steps, all_steps, time_response)
 
     # ─────────────────────────────────────────────────────────────────────────
     # stream() — SSE.
@@ -340,8 +320,6 @@ class ReActAgentEngine:
         - ``done``      : {"answer": str, "time_response": float}
         - ``error``     : {"detail": str}
         """
-        from langchain_core.messages import HumanMessage, AIMessage
-
         if not question or not question.strip():
             yield _sse({"type": "error", "detail": "question must be non-empty"})
             return
@@ -356,15 +334,7 @@ class ReActAgentEngine:
 
         try:
             async for event in self.graph.astream_events(
-                {
-                    "messages": [HumanMessage(content=question)],
-                    "agent_hops": 0,
-                    "last_grade": None,
-                    "retry_count": 0,
-                    "rewritten_query": None,
-                },
-                config=config,
-                version="v2",
+                _initial_state(question), config=config, version="v2",
             ):
                 kind          = event.get("event", "")
                 name          = event.get("name", "")
@@ -423,43 +393,9 @@ class ReActAgentEngine:
                     if clean.strip():
                         yield _sse({"type": "thinking", "content": clean, "agent": "agent"})
 
-            # ── Trích câu trả lời cuối từ graph state (giống run()) ───────
-            # Ưu tiên lấy AIMessage của supervisor (name="supervisor").
-            # Chỉ fallback sang sub-agent message nếu supervisor không có content.
-            final_answer = ""
-            state = self.graph.get_state(config)
-            all_msgs = state.values.get("messages", [])
-
-            # Pass 1: tìm supervisor message cuối có nội dung không trivial
-            for msg in reversed(all_msgs):
-                if (isinstance(msg, AIMessage)
-                        and not msg.tool_calls
-                        and getattr(msg, "name", "") in ("supervisor", "", None)):
-                    candidate = _strip_thinking(_extract_text(msg.content))
-                    if candidate and not _is_trivial(candidate):
-                        final_answer = candidate
-                        break
-
-            # Pass 2: nếu supervisor message trivial/rỗng, lấy sub-agent message cuối
-            if not final_answer:
-                for msg in reversed(all_msgs):
-                    if isinstance(msg, AIMessage) and not msg.tool_calls:
-                        candidate = _strip_thinking(_extract_text(msg.content))
-                        if candidate and not _is_trivial(candidate):
-                            final_answer = candidate
-                            break
-
-            # Pass 3: last resort — lấy bất kỳ supervisor message nào dù trivial
-            if not final_answer:
-                for msg in reversed(all_msgs):
-                    if (isinstance(msg, AIMessage)
-                            and not msg.tool_calls
-                            and getattr(msg, "name", "") in ("supervisor", "", None)):
-                        candidate = _strip_thinking(_extract_text(msg.content))
-                        if candidate:
-                            final_answer = candidate
-                            break
-
+            # ── Câu trả lời cuối lấy từ graph state (giống run()) ─────────
+            all_msgs = self.graph.get_state(config).values.get("messages", [])
+            final_answer = _final_answer(all_msgs)
             if final_answer:
                 yield _sse({"type": "token", "content": final_answer, "agent": "supervisor"})
 

@@ -4,16 +4,15 @@ The supervisor is built with the SAME ``create_agent`` constructor as the
 ``rag_agent`` / ``web_agent`` sub-agents, so all three share one format. Its
 only tools are the handoffs (``handoff_to_rag_agent`` / ``handoff_to_web_agent``):
 
-- When the supervisor wants to consult a source, it calls the matching handoff
-  tool, which routes to that sub-agent in the parent graph (see
+- To consult a source, it calls the matching handoff tool with a ``task``; the
+  tool routes to that sub-agent in the parent graph (see
   ``app/agent/tools/handoff.py``).
 - When it has enough information, it simply writes the final answer as a plain
   message (no tool call). The graph then ends — there is no separate finalize
   node.
 
-The supervisor reads the conversation history (agent names + ``[STATUS: ...]``
-markers produced by sub-agents) to decide whether to consult another source or
-finish, following ``SUPERVISOR_PROMPT``.
+After each sub-agent run it reads the ``[VALIDATOR]`` guidance line to decide
+whether to retry, consult another source, or finish (see ``SUPERVISOR_PROMPT``).
 """
 
 from __future__ import annotations

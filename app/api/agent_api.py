@@ -33,29 +33,6 @@ async def _save_turn_full(
         _log.warning("Failed to save chat history | thread_id=%s: %s", thread_id, db_err)
 
 
-async def _save_turn_simple(
-    thread_id: str,
-    question: str,
-    answer: str,
-    time_response: float,
-) -> None:
-    """Lưu lượt hội thoại đơn giản (user + assistant) — dùng cho stream endpoint
-    vì stream không có steps sẵn.
-    """
-    try:
-        from app.repository.chat_history_repository import ChatMessageRepository
-        repo = ChatMessageRepository()
-        await repo.save_turn_with_steps(
-            thread_id=thread_id,
-            question=question,
-            answer=answer,
-            steps=[],
-            time_response=time_response,
-        )
-    except Exception as db_err:
-        _log.warning("Failed to save chat history | thread_id=%s: %s", thread_id, db_err)
-
-
 @router.post("/agent", response_model=AgentResponse)
 async def agent_endpoint(request: AgentRequest):
     """Multi-agent supervisor endpoint với conversation memory."""

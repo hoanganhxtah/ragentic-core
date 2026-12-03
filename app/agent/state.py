@@ -1,72 +1,41 @@
-"""Explicit LangGraph graph state for the supervisor multi-agent system.
+"""LangGraph state shared by supervisor, sub-agents and validator.
 
-``AgentState`` is the state shared between the supervisor node and the sub-agent
-nodes. It is a ``TypedDict`` (LangGraph internal state, NOT a Pydantic model).
-
-This is distinct from the API-layer Pydantic schemas in ``app/schemas/agent.py``
-(``AgentRequest`` / ``AgentResponse`` / ``AgentStep``), which define the HTTP
-request/response contract at the FastAPI boundary.
-
-Routing is driven entirely by the supervisor's handoff *tool calls* (see
-``app/agent/tools/handoff.py``), so the only extra field beyond ``messages`` is
-``agent_hops`` — a handoff counter used to bound the loop so the graph always
-terminates (see ``MAX_HOPS`` in ``app/agent/graph.py``).
-
-Additional structured state fields (``last_grade``, ``retry_count``,
-``rewritten_query``) support the independent Validator node that evaluates
-sub-agent results and drives deterministic routing without text-marker parsing.
+``AgentState`` is the internal graph state (TypedDict). The HTTP contract lives
+in ``app/schemas/agent.py``.
 """
 
 from typing import Annotated, Literal, Optional, TypedDict
 
 from langgraph.graph.message import add_messages
-from pydantic import BaseModel
-
-# ---------------------------------------------------------------------------
-# Grade type — result of Validator evaluation
-# ---------------------------------------------------------------------------
+from pydantic import BaseModel, Field
 
 Grade = Literal["PASS", "FAIL", "AMBIGUOUS"]
 
-# ---------------------------------------------------------------------------
-# RouteDecision and ValidatorOutput — used by routing logic and validator node
-# ---------------------------------------------------------------------------
-
-RouteDecision = Literal["proceed", "retry", "synthesize_best_effort"]
-
 
 class ValidatorOutput(BaseModel):
-    """Structured output produced by the Validator node."""
+    """Structured output of the validator LLM (via ``with_structured_output``)."""
 
-    grade: Grade
-    rewritten_query: Optional[str] = None
-    reason: str = ""
-
-
-# ---------------------------------------------------------------------------
-# AgentState — shared LangGraph state TypedDict
-# ---------------------------------------------------------------------------
+    grade: Grade = Field(
+        description="PASS = liên quan và đủ thông tin; FAIL = không liên quan/không có thông tin; "
+        "AMBIGUOUS = liên quan một phần, thiếu dữ kiện quan trọng hoặc không chắc chắn."
+    )
+    rewritten_query: Optional[str] = Field(
+        default=None,
+        description="Chỉ khi FAIL/AMBIGUOUS: câu truy vấn cải thiện để tra cứu lại. PASS thì để trống.",
+    )
+    reason: str = Field(default="", description="Lý do ngắn gọn cho grade.")
 
 
 class AgentState(TypedDict):
-    # Conversation messages — the reducer appends new messages each step.
-    # This is the SHARED channel between the supervisor and sub-agent nodes.
+    # Shared message channel — the reducer appends each node's new messages.
     messages: Annotated[list, add_messages]
 
-    # Number of supervisor -> sub-agent handoffs so far. Used to bound the loop
-    # (see MAX_HOPS in app/agent/graph.py) so the graph always terminates.
+    # Supervisor -> sub-agent handoffs this turn. Bounded by MAX_HOPS (graph.py).
     agent_hops: int
 
-    # --- Validator state fields (Requirements 8.1-8.3) ---
-
-    # Grade assigned by the DBt recent Validator evaluation.
-    # None before the first validation in a turn.
-    last_grade: Optional[Grade]
-
-    # Number of retry attempts consumed in the current turn.
-    # Incremented by the Validator node only when routing decision is "retry".
+    # Retries consumed this turn after a FAIL/AMBIGUOUS grade. Bounded by RETRY_BUDGET.
     retry_count: int
 
-    # Advisory rewritten query proposed by Validator on FAIL/AMBIGUOUS grade.
-    # None when last_grade is PASS or before first validation.
-    rewritten_query: Optional[str]
+    # The task the supervisor passed in its latest handoff (``task`` argument).
+    # Sub-agents work on this, and the validator grades the result against it.
+    task: Optional[str]
