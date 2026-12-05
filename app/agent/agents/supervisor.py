@@ -2,7 +2,7 @@
 
 The supervisor is built with the SAME ``create_agent`` constructor as the
 ``rag_agent`` / ``web_agent`` sub-agents, so all three share one format. Its
-only tools are the handoffs (``handoff_to_rag_agent`` / ``handoff_to_web_agent``):
+tools include handoffs and the optional ``submit_issue_report`` MCP tool:
 
 - To consult a source, it calls the matching handoff tool with a ``task``; the
   tool routes to that sub-agent in the parent graph (see
@@ -24,7 +24,7 @@ from app.agent.prompts import SUPERVISOR_PROMPT
 
 
 def create_supervisor(tools):
-    """Build the supervisor compiled graph bound to its handoff tools."""
+    """Build the supervisor with handoff and user-requested reporting tools."""
     return create_agent(
         model=get_chat_model(),
         tools=tools,

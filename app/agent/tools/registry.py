@@ -44,13 +44,14 @@ async def build_agent_tools_async(retriever: Retriever) -> Dict[str, List[BaseTo
     mcp_server_url = os.getenv("MCP_SERVER_URL", "http://localhost:8003/mcp")
     banking_tools = await load_banking_tools(mcp_server_url)
 
-    # Datetime tool — cấp cho web_agent để nó resolve được "hôm nay", "ngày mai"
-    # trước khi tạo query tìm kiếm. Dùng tên MCP tool thực tế.
+    # Reports execute at the supervisor, which retains the user's conversation.
+    report_tools = [t for t in banking_tools if t.name == "submit_issue_report"]
+    rag_tools = [t for t in banking_tools if t.name not in {"submit_issue_report", "get_weather"}]
     _DATETIME_TOOL_NAMES = {"get_datetime_api_v1_get_datetime_get", "get_datetime"}
-    datetime_tools = [t for t in banking_tools if t.name in _DATETIME_TOOL_NAMES]
+    weather_tools = [t for t in banking_tools if t.name in _DATETIME_TOOL_NAMES | {"get_weather"}]
 
     return {
-        "supervisor": [handoff_to_rag_agent, handoff_to_web_agent],
-        "rag_agent": [make_search_vectordb(retriever)] + banking_tools,
-        "web_agent": [web_search] + datetime_tools,
+        "supervisor": [handoff_to_rag_agent, handoff_to_web_agent] + report_tools,
+        "rag_agent": [make_search_vectordb(retriever)] + rag_tools,
+        "web_agent": [web_search] + weather_tools,
     }
