@@ -98,7 +98,6 @@ Hệ thống sử dụng mô hình **Supervisor pattern** với LangGraph:
 agent_service/
 ├── app/
 │   ├── main.py                         # FastAPI application + lifespan
-│   ├── requirements.txt                # Dependencies (production)
 │   │
 │   ├── agent/                          # 🤖 Multi-agent orchestration
 │   │   ├── engine.py                   # ReActAgentEngine — run() & stream()
@@ -162,7 +161,7 @@ agent_service/
 ├── main_dev.py                         # Dev entrypoint (uvicorn + hot reload)
 ├── Dockerfile                          # Production Docker image
 ├── docker-compose.yml                  # Docker Compose config
-├── requirements.txt                    # Meta requirements (all sub-services)
+├── requirements.txt                    # Dependencies (pinned versions)
 ├── .env.example                        # Environment variables template
 ├── .gitignore                          # Git ignore rules
 └── .dockerignore                       # Docker ignore rules
@@ -203,7 +202,7 @@ source .venv/bin/activate
 ### 3. Cài đặt dependencies
 
 ```bash
-pip install -r app/requirements.txt
+pip install -r requirements.txt
 ```
 
 ### 4. Cấu hình biến môi trường

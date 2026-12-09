@@ -6,6 +6,7 @@ __pycache__/
 
 # Environment Variables & Secrets
 .env
+.env.*
 .env.local
 .env.*.local
 .env.test
@@ -14,8 +15,8 @@ __pycache__/
 # Virtual Environments
 .venv/
 venv/
-env/
-ENV/
+/env/
+/ENV/
 env.bak/
 venv.bak/
 
