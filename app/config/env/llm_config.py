@@ -70,6 +70,9 @@ class APIKeySettings(BaseSettings):
     AWS_SECRET_ACCESS_KEY: str | None = None
     AWS_SESSION_TOKEN: str | None = None
     AWS_REGION: str = "us-east-1"
+    CODEX_ACCESS_TOKEN: str | None = None
+    CODEX_ACCOUNT_ID: str | None = None
+    CODEX_AUTH_FILE: str | None = None
 
     class Config:
         env_file = ".env"

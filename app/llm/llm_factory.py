@@ -40,6 +40,7 @@ def get_chat_model() -> BaseChatModel:
     - groq
     - ollama (local; base URL from LLM_BASE_URL, default localhost:11434)
     - bedrock/aws
+    - codex (ChatGPT Codex Responses API via ~/.codex/auth.json or CODEX_ACCESS_TOKEN)
 
     Returns:
         A `BaseChatModel` instance that supports `bind_tools()`. Never returns None.
@@ -122,8 +123,30 @@ def get_chat_model() -> BaseChatModel:
             aws_session_token=api_key_settings.AWS_SESSION_TOKEN,
         )
 
+    if provider in {"codex", "chatgpt-codex"}:
+        from app.llm.codex import (
+            ChatCodex,
+            DEFAULT_CODEX_BASE_URL,
+            load_codex_credentials,
+        )
+
+        token, account_id = load_codex_credentials(
+            access_token=api_key_settings.CODEX_ACCESS_TOKEN,
+            account_id=api_key_settings.CODEX_ACCOUNT_ID,
+            auth_file=api_key_settings.CODEX_AUTH_FILE,
+        )
+        return ChatCodex(
+            model=model,
+            api_key=token,
+            base_url=llm_settings.BASE_URL or DEFAULT_CODEX_BASE_URL,
+            use_responses_api=True,
+            streaming=True,
+            store=False,
+            default_headers={"chatgpt-account-id": account_id},
+        )
+
     raise ValueError(
         f"Unsupported LLM_PROVIDER for chat model: {provider!r}. "
         "Use: gemini (google) | openai | openai-compatible | anthropic (claude) | "
-        "groq | ollama | bedrock (aws)"
+        "groq | ollama | bedrock (aws) | codex"
     )

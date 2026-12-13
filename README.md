@@ -365,7 +365,9 @@ Tìm kiếm web qua Tavily. Trả raw results.
 | **OpenAI-Compatible** | `langchain-openai` | `openai-compatible`, `openai_compatible` |
 | **Anthropic (Claude)** | `langchain-anthropic` | `anthropic`, `claude` |
 | **Groq** | `langchain-groq` | `groq` |
+| **Ollama** | `langchain-ollama` | `ollama` |
 | **AWS Bedrock** | `langchain-aws` | `bedrock`, `aws`, `aws-bedrock` |
+| **ChatGPT Codex** | `langchain-openai` | `codex`, `chatgpt-codex` |
 
 Chuyển đổi provider chỉ cần thay đổi `LLM_PROVIDER` và `LLM_MODEL` trong `.env`. Các package không sử dụng sẽ không được import (lazy loading).
 
