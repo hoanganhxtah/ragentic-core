@@ -92,15 +92,27 @@ def _current_task(state: dict) -> str:
 
 
 def _make_sub_agent_node(compiled_agent, agent_name: str):
-    """Run the sub-agent on the current task only, then append its new messages."""
+    """Run the sub-agent on the current task only, returning only its final answer.
+
+    Raw ToolMessages stay inside the sub-agent's own Langfuse trace so the
+    supervisor context never bloats with raw search/retrieval snippets.
+    """
 
     async def node(state: dict) -> dict:
         task = _current_task(state)
         result = await compiled_agent.ainvoke({"messages": [HumanMessage(content=task)]})
-        produced = [_strip_thinking_blocks(m) for m in result["messages"][1:]]
+        final_ai = next(
+            (
+                _strip_thinking_blocks(m)
+                for m in reversed(result["messages"][1:])
+                if isinstance(m, AIMessage) and not m.tool_calls
+            ),
+            None,
+        )
+        produced = [final_ai] if final_ai is not None else []
         hops = state.get("agent_hops", 0) + 1
 
-        tail = _extract_text(produced[-1].content) if produced else ""
+        tail = _extract_text(final_ai.content) if final_ai else ""
         _log.info(
             "[%s] done | task=%r | new_msgs=%d | hops=%d | tail=%.150s",
             agent_name, task, len(produced), hops, tail[-150:].replace("\n", " "),
@@ -156,6 +168,39 @@ def _make_validator_node(validator, retry_budget: int):
     return node
 
 
+def _route_after_web_agent(state: dict) -> str:
+    """Skip validator (#4) and return directly (#5) when web_agent succeeds cleanly."""
+    messages = state.get("messages", [])
+    answer = next(
+        (
+            _extract_text(m.content)
+            for m in reversed(messages)
+            if isinstance(m, AIMessage) and getattr(m, "name", "") == "web_agent"
+        ),
+        "",
+    )
+    has_good_answer = len(answer.strip()) >= 80 and "http" in answer
+    if not has_good_answer:
+        return "validator"
+
+    if state.get("agent_hops", 0) == 1:
+        sup_text = next(
+            (
+                _extract_text(m.content).lower()
+                for m in reversed(messages)
+                if isinstance(m, AIMessage) and getattr(m, "name", "") == "supervisor"
+            ),
+            "",
+        )
+        if "rag_agent" not in sup_text and "tài liệu nội bộ" not in sup_text:
+            _log.info("[web_agent] good sourced answer on hop 1 → returning END directly")
+            return END
+
+    if state.get("agent_hops", 0) >= MAX_HOPS:
+        return END
+    return "supervisor"
+
+
 def _route_after_validator(state: dict) -> str:
     if state.get("agent_hops", 0) >= MAX_HOPS:
         _log.warning("MAX_HOPS=%d reached → forcing END", MAX_HOPS)
@@ -186,7 +231,7 @@ def build_supervisor_graph(agent_tools: dict, checkpointer=None):
     # Handoffs jump to sub-agents via Command.PARENT; a final answer ends here.
     builder.add_edge("supervisor", END)
     builder.add_edge("rag_agent", "validator")
-    builder.add_edge("web_agent", "validator")
+    builder.add_conditional_edges("web_agent", _route_after_web_agent, ["validator", "supervisor", END])
     builder.add_conditional_edges("validator", _route_after_validator, ["supervisor", END])
 
     graph = builder.compile(checkpointer=checkpointer)

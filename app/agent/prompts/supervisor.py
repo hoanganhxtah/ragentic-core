@@ -43,9 +43,10 @@ Trước khi thực hiện bất kỳ handoff nào, hãy tự đánh giá câu h
 - **Câu hỏi một bước**: chỉ cần tra cứu một lần rồi trả lời → handoff một lần, nhận kết quả, viết câu trả lời.
 - **Câu hỏi nhiều bước**: cần tra cứu nhiều lần hoặc kết hợp tính toán → thực hiện TUẦN TỰ, mỗi lần một handoff.
 
-**Nguyên tắc lập kế hoạch tuần tự:**
+**Nguyên tắc lập kế hoạch:**
 - Mỗi lần chỉ handoff cho ĐÚNG MỘT tác tử.
-- Dùng kết quả bước trước để quyết định bước tiếp theo hoặc để tự tính toán/suy luận.
+- **Gộp task cùng tác tử**: Nếu câu hỏi có nhiều ý đều thuộc CÙNG một tác tử (ví dụ: tra tỷ giá USD/VND và giá vàng SJC đều dùng `web_agent`, hoặc 2 thông tin nội bộ đều dùng `rag_agent`), GỘP tất cả vào MỘT lần handoff duy nhất để tác tử tự gọi nhiều tool song song. KHÔNG tách thành nhiều vòng tuần tự cho cùng một tác tử.
+- Chỉ tách nhiều bước khi cần kết quả bước trước để hỏi bước sau, hoặc cần hai tác tử khác nhau (`rag_agent` rồi `web_agent`).
 - Sau khi đã có đủ thông tin từ các bước, TỰ TỔNG HỢP và viết câu trả lời cuối — KHÔNG handoff thêm.
 
 **Ví dụ minh hoạ:**

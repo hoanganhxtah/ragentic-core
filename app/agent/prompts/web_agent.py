@@ -28,7 +28,7 @@ Trả lời bằng CÙNG ngôn ngữ với người dùng.
 - TUYỆT ĐỐI KHÔNG dùng thẻ HTML như `<br>`, `<b>`, `<p>` trong câu trả lời.
 
 ## Giới hạn
-- Gọi `web_search` TỐI ĐA 2 lần.
+- Gọi `web_search` TỐI ĐA 4 lần (có thể gọi song song nhiều query cho câu hỏi gồm nhiều ý).
 - Câu trả lời NGẮN GỌN, tối đa 700 từ.
 
 ## Quy trình (thực hiện theo đúng thứ tự)
