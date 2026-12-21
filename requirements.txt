@@ -27,6 +27,9 @@ langchain-ollama==1.1.0
 # HTTP client — calls rag_service & checks MCP server
 httpx==0.28.1
 
+# Observability (optional Langfuse tracing)
+langfuse==5.3.0
+
 # Optional PostgreSQL conversation history
 asyncpg==0.31.0
 sqlalchemy[asyncio]==2.0.30

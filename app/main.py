@@ -15,7 +15,8 @@ import app.api.search_api as routes_module
 import app.api.agent_api as agent_routes
 from app.agent.engine import ReActAgentEngine
 from app.retrieval import build_retriever
-from app.config.app_settings import app_settings, server_settings, llm_settings
+from app.config.app_settings import app_settings, server_settings, llm_settings, langfuse_settings
+from app.config.env.langfuse_config import init_langfuse, flush_langfuse
 from app.config.env.postgres_config import init_postgres_pool, close_postgres_pool
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s")
@@ -63,6 +64,7 @@ async def lifespan(app: FastAPI):
         _log.warning("PostgreSQL unavailable (%s) — chat history will not be saved", exc)
 
     # ── Agent engine (MemorySaver cho trong-phiên) ────────────────────────
+    init_langfuse(langfuse_settings)
     agent_engine = await ReActAgentEngine.create(retriever=retriever)
     agent_routes.agent_engine = agent_engine
     _log.info("Agent engine ready (provider=%s)", llm_settings.PROVIDER)
@@ -70,6 +72,7 @@ async def lifespan(app: FastAPI):
     yield
 
     # ── Shutdown ──────────────────────────────────────────────────────────
+    flush_langfuse()
     await close_postgres_pool()
     # RemoteRetriever giữ một httpx.Client (connection pool) cần đóng lại.
     close = getattr(retriever, "close", None)

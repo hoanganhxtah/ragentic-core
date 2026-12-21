@@ -5,6 +5,7 @@ from app.config.env.llm_config import LLMSettings, APIKeySettings
 from app.config.env.web_search_config import WebSearchSettings
 from app.config.env.agent_config import AgentSettings
 from app.config.env.rag_client_config import RAGClientSettings
+from app.config.env.langfuse_config import LangfuseSettings
 
 
 class ApplicationSettings(BaseSettings):
@@ -41,3 +42,4 @@ api_key_settings = APIKeySettings()
 web_search_settings = WebSearchSettings()
 agent_settings = AgentSettings()
 rag_client_settings = RAGClientSettings()
+langfuse_settings = LangfuseSettings()

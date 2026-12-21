@@ -17,6 +17,7 @@ class AgentRequest(BaseModel):
     channel_id: Optional[str] = None
     session_id: Optional[str] = None
     include_steps: bool = False
+    trace_id: Optional[str] = None   # optional custom Langfuse trace id
 
 
 class AgentResponse(BaseModel):
@@ -27,6 +28,7 @@ class AgentResponse(BaseModel):
     session_id: Optional[str] = None
     answer: str
     steps: List[AgentStep] = Field(default_factory=list)
+    trace_id: Optional[str] = None
 
 
 # ── SSE streaming events ──────────────────────────────────────────────────────
@@ -52,6 +54,7 @@ class StreamDoneEvent(BaseModel):
     type: Literal["done"] = "done"
     answer: str
     time_response: float
+    trace_id: Optional[str] = None
 
 
 class StreamErrorEvent(BaseModel):

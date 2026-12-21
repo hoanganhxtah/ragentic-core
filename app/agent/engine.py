@@ -21,6 +21,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 
 from app.config.app_settings import llm_settings
+from app.config.env.langfuse_config import build_langfuse_config
 from app.agent.tools.registry import build_agent_tools, build_agent_tools_async
 from app.agent.graph import build_supervisor_graph, _extract_text, is_user_question
 from app.retrieval.base import Retriever
@@ -274,7 +275,9 @@ class ReActAgentEngine:
         question: str,
         thread_id: str = "default",
         include_steps: bool = False,
-    ) -> tuple[str, list, list, float]:
+        user_id: Optional[str] = None,
+        trace_id: Optional[str] = None,
+    ) -> tuple[str, list, list, float, Optional[str]]:
         """Run a single turn and return (answer, api_steps, all_steps, time_response).
 
         Returns:
@@ -286,7 +289,7 @@ class ReActAgentEngine:
         if not question or not question.strip():
             raise ValueError("question must be non-empty")
 
-        config = {"configurable": {"thread_id": thread_id}}
+        config, effective_trace_id = build_langfuse_config(thread_id, user_id=user_id, trace_id=trace_id)
         t0 = time.perf_counter()
         result = await self.graph.ainvoke(_initial_state(question), config=config)
         time_response = round(time.perf_counter() - t0, 3)
@@ -295,7 +298,7 @@ class ReActAgentEngine:
         # all_steps luôn được build (lưu DB); api_steps chỉ trả khi include_steps=True
         all_steps = _build_steps_for_turn(msgs)
         api_steps = all_steps if include_steps else []
-        return (_final_answer(msgs), api_steps, all_steps, time_response)
+        return (_final_answer(msgs), api_steps, all_steps, time_response, effective_trace_id)
 
     # ─────────────────────────────────────────────────────────────────────────
     # stream() — SSE.
@@ -310,6 +313,8 @@ class ReActAgentEngine:
         question: str,
         thread_id: str = "default",
         include_steps: bool = False,
+        user_id: Optional[str] = None,
+        trace_id: Optional[str] = None,
     ) -> AsyncGenerator[str, None]:
         """Stream graph events dưới dạng SSE.
 
@@ -324,7 +329,7 @@ class ReActAgentEngine:
             yield _sse({"type": "error", "detail": "question must be non-empty"})
             return
 
-        config = {"configurable": {"thread_id": thread_id}}
+        config, effective_trace_id = build_langfuse_config(thread_id, user_id=user_id, trace_id=trace_id)
         t0 = time.perf_counter()
 
         # Splitter cho từng context — chỉ để LỌC BỎ literal <thinking> tag khỏi
@@ -406,6 +411,7 @@ class ReActAgentEngine:
                 "type": "done",
                 "answer": final_answer,
                 "time_response": round(time.perf_counter() - t0, 3),
+                "trace_id": effective_trace_id,
                 "_all_steps": all_steps,   # internal field — API layer dùng để lưu DB
             })
 

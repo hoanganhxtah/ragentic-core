@@ -56,10 +56,12 @@ async def agent_endpoint(request: AgentRequest):
         # engine.run() trả 4-tuple: (answer, api_steps, all_steps, time_response)
         # api_steps: chỉ có nội dung khi include_steps=True — dùng cho API response
         # all_steps: luôn có — dùng để lưu DB đầy đủ
-        answer, api_steps, all_steps, time_response = await agent_engine.run(
+        answer, api_steps, all_steps, time_response, trace_id = await agent_engine.run(
             request.question,
             request.thread_id,
             request.include_steps,
+            user_id=request.user_id,
+            trace_id=request.trace_id,
         )
 
         # Lưu lịch sử đầy đủ vào PostgreSQL (best-effort)
@@ -73,6 +75,7 @@ async def agent_endpoint(request: AgentRequest):
             session_id=request.session_id,
             answer=answer,
             steps=[AgentStep(**s) for s in api_steps],
+            trace_id=trace_id,
         )
 
     except HTTPException:
@@ -114,6 +117,8 @@ async def agent_stream_endpoint(request: AgentRequest):
             request.question,
             request.thread_id,
             request.include_steps,
+            user_id=request.user_id,
+            trace_id=request.trace_id,
         ):
             # Theo dõi done event để lưu DB sau khi stream xong
             if '"type": "done"' in chunk or '"type":"done"' in chunk:
