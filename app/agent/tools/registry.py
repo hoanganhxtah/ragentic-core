@@ -19,10 +19,10 @@ from app.agent.tools.vectordb_tool import make_search_vectordb
 from app.agent.tools.web_search_tool import web_search
 from app.agent.tools.handoff import handoff_to_rag_agent, handoff_to_web_agent
 from app.agent.tools.banking_mcp_client import load_banking_tools
-from app.retrieval.base import Retriever
+from app.retrieval.rag_client import RagClient
 
 
-def build_agent_tools(retriever: Retriever) -> Dict[str, List[BaseTool]]:
+def build_agent_tools(retriever: RagClient) -> Dict[str, List[BaseTool]]:
     """Sync version — dùng khi KHÔNG có event loop (script, test).
 
     Không load MCP tools để tránh asyncio conflict.
@@ -35,7 +35,7 @@ def build_agent_tools(retriever: Retriever) -> Dict[str, List[BaseTool]]:
     }
 
 
-async def build_agent_tools_async(retriever: Retriever) -> Dict[str, List[BaseTool]]:
+async def build_agent_tools_async(retriever: RagClient) -> Dict[str, List[BaseTool]]:
     """Async version — dùng từ FastAPI lifespan để load MCP tools đúng cách.
 
     Await ``load_banking_tools()`` trực tiếp, không dùng asyncio.run().

@@ -24,7 +24,7 @@ from app.config.app_settings import llm_settings
 from app.config.env.langfuse_config import build_langfuse_config
 from app.agent.tools.registry import build_agent_tools, build_agent_tools_async
 from app.agent.graph import build_supervisor_graph, _extract_text, is_user_question
-from app.retrieval.base import Retriever
+from app.retrieval.rag_client import RagClient
 
 _log = logging.getLogger(__name__)
 
@@ -56,17 +56,6 @@ def _is_trivial(text: str) -> bool:
 
 def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-
-
-def _default_retriever() -> Retriever:
-    """Fallback retriever khi caller không tiêm sẵn (script, debug, test).
-
-    Production path là ``app/main.py`` lifespan: nó tạo retriever một lần và
-    chia sẻ cho cả search API và agent engine.
-    """
-    from app.retrieval import build_retriever
-
-    return build_retriever()
 
 
 def _initial_state(question: str) -> dict:
@@ -233,11 +222,11 @@ class ReActAgentEngine:
     - Async : ``await ReActAgentEngine.create(retriever)`` — load MCP tools đúng cách
       Dùng ``create()`` từ FastAPI lifespan để có đầy đủ banking tools.
 
-    Engine chỉ biết ``Retriever`` protocol, không biết vector store nào phía sau.
+    Engine dùng ``RagClient`` gọi HTTP tới ``rag_service``.
     """
 
-    def __init__(self, retriever: Optional[Retriever] = None, agent_tools=None):
-        self.retriever = retriever if retriever is not None else _default_retriever()
+    def __init__(self, retriever: Optional[RagClient] = None, agent_tools=None):
+        self.retriever = retriever if retriever is not None else RagClient()
         # Nếu agent_tools được truyền vào (từ create()), dùng luôn.
         # Nếu không, build sync (không có MCP tools).
         self.agent_tools = (
@@ -254,14 +243,14 @@ class ReActAgentEngine:
         )
 
     @classmethod
-    async def create(cls, retriever: Optional[Retriever] = None) -> "ReActAgentEngine":
+    async def create(cls, retriever: Optional[RagClient] = None) -> "ReActAgentEngine":
         """Async factory — dùng từ FastAPI lifespan để load MCP tools đúng cách.
 
         Ví dụ:
             agent_engine = await ReActAgentEngine.create(retriever=retriever)
         """
         if retriever is None:
-            retriever = _default_retriever()
+            retriever = RagClient()
 
         agent_tools = await build_agent_tools_async(retriever)
         return cls(retriever=retriever, agent_tools=agent_tools)
