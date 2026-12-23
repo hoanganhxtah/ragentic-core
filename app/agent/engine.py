@@ -22,7 +22,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.config.app_settings import llm_settings
 from app.config.env.langfuse_config import build_langfuse_config
-from app.agent.tools.registry import build_agent_tools, build_agent_tools_async
+from app.agent.tools.registry import build_agent_tools_async
 from app.agent.graph import build_supervisor_graph, _extract_text, is_user_question
 from app.retrieval.rag_client import RagClient
 
@@ -217,21 +217,19 @@ class _ThinkingSplitter:
 class ReActAgentEngine:
     """Supervisor multi-agent engine với MemorySaver cho trong-phiên memory.
 
-    Khởi tạo:
-    - Sync  : ``ReActAgentEngine(retriever)``         — không load MCP tools
-    - Async : ``await ReActAgentEngine.create(retriever)`` — load MCP tools đúng cách
-      Dùng ``create()`` từ FastAPI lifespan để có đầy đủ banking tools.
+    Khởi tạo qua async factory ``await ReActAgentEngine.create(retriever)``
+    để load đầy đủ tools (kể cả MCP nếu khả dụng).
 
     Engine dùng ``RagClient`` gọi HTTP tới ``rag_service``.
     """
 
     def __init__(self, retriever: Optional[RagClient] = None, agent_tools=None):
+        if agent_tools is None:
+            raise ValueError(
+                "agent_tools is required; use `await ReActAgentEngine.create()` instead."
+            )
         self.retriever = retriever if retriever is not None else RagClient()
-        # Nếu agent_tools được truyền vào (từ create()), dùng luôn.
-        # Nếu không, build sync (không có MCP tools).
-        self.agent_tools = (
-            agent_tools if agent_tools is not None else build_agent_tools(self.retriever)
-        )
+        self.agent_tools = agent_tools
         checkpointer = MemorySaver()
         self.graph = build_supervisor_graph(self.agent_tools, checkpointer=checkpointer)
 

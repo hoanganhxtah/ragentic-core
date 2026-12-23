@@ -219,7 +219,7 @@ def build_supervisor_graph(agent_tools: dict, checkpointer=None):
     """Build and compile the graph.
 
     Args:
-        agent_tools: agent name -> toolset, from ``build_agent_tools(_async)``.
+        agent_tools: agent name -> toolset, from ``build_agent_tools_async()``.
         checkpointer: optional LangGraph checkpointer for cross-turn memory.
     """
     builder = StateGraph(AgentState)
