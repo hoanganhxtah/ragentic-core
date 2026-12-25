@@ -14,7 +14,7 @@ from app.api.search_api import router
 import app.api.search_api as routes_module
 import app.api.agent_api as agent_routes
 from app.agent.engine import ReActAgentEngine
-from app.retrieval import build_retriever
+from app.retrieval.rag_client import RagClient
 from app.config.app_settings import app_settings, server_settings, llm_settings, langfuse_settings
 from app.config.env.langfuse_config import init_langfuse, flush_langfuse
 from app.config.env.postgres_config import init_postgres_pool, close_postgres_pool
@@ -30,7 +30,7 @@ async def lifespan(app: FastAPI):
     # ── Retriever: HTTP client tới rag_service ──────────────────────────────
     # app/ không còn mở vector store nào. rag_service sở hữu store + ingestion;
     # ingest dữ liệu bằng POST {RAG_SERVICE_URL}/api/v1/ingest, không phải ở đây.
-    retriever = build_retriever()
+    retriever = RagClient()
     routes_module.retriever = retriever
 
     stats = retriever.stats()
@@ -74,7 +74,7 @@ async def lifespan(app: FastAPI):
     # ── Shutdown ──────────────────────────────────────────────────────────
     flush_langfuse()
     await close_postgres_pool()
-    # RemoteRetriever giữ một httpx.Client (connection pool) cần đóng lại.
+    # RagClient giữ một httpx.Client (connection pool) cần đóng lại.
     close = getattr(retriever, "close", None)
     if callable(close):
         close()

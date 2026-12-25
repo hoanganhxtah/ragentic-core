@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool, InjectedToolCallId
 from langgraph.prebuilt import InjectedState
 from langgraph.types import Command
@@ -31,15 +31,37 @@ _TASK_DESC = (
 
 
 def _handoff(target: str, task: str, tool_call_id: str, state: dict) -> Command:
-    tool_msg = ToolMessage(
-        content=f"Handing off to {target}: {task}",
-        name=f"handoff_to_{target}",
-        tool_call_id=tool_call_id,
-    )
+    messages = state["messages"]
+    tool_msgs = [
+        ToolMessage(
+            content=f"Handing off to {target}: {task}",
+            name=f"handoff_to_{target}",
+            tool_call_id=tool_call_id,
+        )
+    ]
+
+    # Bedrock/Anthropic require a ToolMessage for every tool_call_id in the
+    # last AIMessage. Close any sibling tool calls if the LLM emitted >1.
+    last_ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
+    if last_ai and last_ai.tool_calls:
+        answered_ids = {
+            m.tool_call_id for m in messages if isinstance(m, ToolMessage)
+        } | {tool_call_id}
+        for tc in last_ai.tool_calls:
+            tc_id = tc.get("id")
+            if tc_id and tc_id not in answered_ids:
+                tool_msgs.append(
+                    ToolMessage(
+                        content="Deferred: only one handoff executes per step. Call this tool again on the next turn if still needed.",
+                        name=tc.get("name") or "handoff",
+                        tool_call_id=tc_id,
+                    )
+                )
+
     return Command(
         goto=target,
         graph=Command.PARENT,
-        update={"messages": state["messages"] + [tool_msg], "task": task},
+        update={"messages": messages + tool_msgs, "task": task},
     )
 
 

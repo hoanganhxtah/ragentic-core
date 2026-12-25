@@ -21,7 +21,7 @@ from typing import Optional
 
 from langchain_core.tools import BaseTool, tool
 
-from app.retrieval.base import RetrievalResult, Retriever
+from app.retrieval.rag_client import RagClient, RetrievalResult
 
 _log = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ def format_result(result: RetrievalResult) -> str:
     return "\n\n---\n\n".join(blocks)
 
 
-def make_search_vectordb(retriever: Retriever) -> BaseTool:
+def make_search_vectordb(retriever: RagClient) -> BaseTool:
     """Build the ``search_vectordb`` tool bound to ``retriever``."""
 
     @tool("search_vectordb")

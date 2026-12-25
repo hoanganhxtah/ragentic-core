@@ -6,7 +6,7 @@ from app.agent.tools.web_search_tool import web_search
 _log = logging.getLogger(__name__)
 router = APIRouter()
 
-# Đặt bởi lifespan trong main.py — là một app.retrieval.Retriever.
+# Đặt bởi lifespan trong main.py — là một app.retrieval.rag_client.RagClient.
 retriever = None
 
 
@@ -25,7 +25,7 @@ def search_vector_endpoint(request: SearchRequest):
     """
     _log.info("Vector search request | query=%r | n_results=%s", request.query, request.n_results)
     try:
-        from app.retrieval.base import NO_THRESHOLD
+        from app.retrieval.rag_client import NO_THRESHOLD
 
         result = retriever.retrieve(
             request.query,

@@ -198,7 +198,9 @@ def _route_after_web_agent(state: dict) -> str:
 
     if state.get("agent_hops", 0) >= MAX_HOPS:
         return END
-    return "supervisor"
+    # Route through validator so the last message before supervisor is a
+    # HumanMessage (Mistral/Bedrock rejects trailing assistant messages).
+    return "validator"
 
 
 def _route_after_validator(state: dict) -> str:
@@ -217,7 +219,7 @@ def build_supervisor_graph(agent_tools: dict, checkpointer=None):
     """Build and compile the graph.
 
     Args:
-        agent_tools: agent name -> toolset, from ``build_agent_tools(_async)``.
+        agent_tools: agent name -> toolset, from ``build_agent_tools_async()``.
         checkpointer: optional LangGraph checkpointer for cross-turn memory.
     """
     builder = StateGraph(AgentState)
