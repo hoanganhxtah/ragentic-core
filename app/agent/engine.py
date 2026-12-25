@@ -30,6 +30,8 @@ _log = logging.getLogger(__name__)
 
 # Chỉ dùng trong run() — stream() để UI xử lý presentation
 _THINKING_RE = _re.compile(r"<thinking>.*?</thinking>", _re.DOTALL | _re.IGNORECASE)
+_THINK_TAG_RE = _re.compile(r"</?thinking>", _re.IGNORECASE)
+_MAX_TAG_LEN = len("</thinking>")
 _STATUS_RE   = _re.compile(r"\[STATUS:\s*\w+\]", _re.IGNORECASE)
 _BR_RE       = _re.compile(r"<br\s*/?>", _re.IGNORECASE)
 
@@ -52,10 +54,6 @@ def _is_trivial(text: str) -> bool:
     Ngưỡng 10 ký tự bao gồm cả trường hợp "OK.", "Xong.", "." v.v.
     """
     return len(text.strip()) < 10
-
-
-def _sse(payload: dict) -> str:
-    return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
 def _initial_state(question: str) -> dict:
@@ -146,71 +144,25 @@ def _build_steps_for_turn(all_msgs: list) -> list:
     return steps
 
 
-class _ThinkingSplitter:
-    """Tách stream token thành các đoạn (channel, text) khi gặp <thinking> tag.
+class _ThinkingTagStripper:
+    """Strip <thinking> and </thinking> tags across streamed chunks (case-insensitive)."""
 
-    channel = "think"  → nội dung bên trong <thinking>...</thinking>
-    channel = "answer" → nội dung bên ngoài tag
+    def __init__(self) -> None:
+        self._buf = ""
 
-    Xử lý đúng trường hợp tag bị cắt qua nhiều token: giữ lại phần đuôi có thể
-    là partial tag, chờ token kế tiếp — không bao giờ emit tag ra ngoài.
-    """
+    def feed(self, text: str) -> str:
+        cleaned = _THINK_TAG_RE.sub("", self._buf + text)
+        cut = len(cleaned)
+        lt = cleaned.rfind("<", max(0, len(cleaned) - _MAX_TAG_LEN + 1))
+        if lt != -1:
+            tail = cleaned[lt:].lower()
+            if "<thinking>".startswith(tail) or "</thinking>".startswith(tail):
+                cut = lt
+        self._buf = cleaned[cut:]
+        return cleaned[:cut]
 
-    OPEN = "<thinking>"
-    CLOSE = "</thinking>"
-
-    def __init__(self):
-        self.buf = ""
-        self.in_think = False
-
-    @staticmethod
-    def _safe_len(buf: str, tag: str) -> int:
-        """Độ dài an toàn có thể emit mà không cắt phải 1 tag tiềm năng ở cuối."""
-        max_keep = min(len(tag) - 1, len(buf))
-        for k in range(max_keep, 0, -1):
-            if buf[-k:].lower() == tag[:k].lower():
-                return len(buf) - k
-        return len(buf)
-
-    def feed(self, text: str):
-        """Nhận thêm text, trả về list[(channel, text)] có thể emit ngay."""
-        self.buf += text
-        out = []
-        while self.buf:
-            if self.in_think:
-                idx = self.buf.find(self.CLOSE)
-                if idx == -1:
-                    safe = self._safe_len(self.buf, self.CLOSE)
-                    if safe > 0:
-                        out.append(("think", self.buf[:safe]))
-                        self.buf = self.buf[safe:]
-                    break
-                if idx > 0:
-                    out.append(("think", self.buf[:idx]))
-                self.buf = self.buf[idx + len(self.CLOSE):]
-                self.in_think = False
-            else:
-                idx = self.buf.lower().find(self.OPEN)
-                if idx == -1:
-                    safe = self._safe_len(self.buf, self.OPEN)
-                    if safe > 0:
-                        out.append(("answer", self.buf[:safe]))
-                        self.buf = self.buf[safe:]
-                    break
-                if idx > 0:
-                    out.append(("answer", self.buf[:idx]))
-                self.buf = self.buf[idx + len(self.OPEN):]
-                self.in_think = True
-        return out
-
-    def flush(self):
-        """Đẩy nốt buffer còn lại khi stream kết thúc."""
-        if not self.buf:
-            return []
-        ch = "think" if self.in_think else "answer"
-        out = [(ch, self.buf)]
-        self.buf = ""
-        self.in_think = False
+    def flush(self) -> str:
+        out, self._buf = _THINK_TAG_RE.sub("", self._buf), ""
         return out
 
 
@@ -302,27 +254,24 @@ class ReActAgentEngine:
         include_steps: bool = False,
         user_id: Optional[str] = None,
         trace_id: Optional[str] = None,
-    ) -> AsyncGenerator[str, None]:
-        """Stream graph events dưới dạng SSE.
+    ) -> AsyncGenerator[dict, None]:
+        """Yield structured event dicts for SSE streaming.
 
         Event types:
         - ``thinking``  : reasoning live (supervisor + sub-agents)
         - ``token``     : câu trả lời cuối (trích từ state khi kết thúc)
         - ``step``      : tool call / result (khi include_steps=True)
-        - ``done``      : {"answer": str, "time_response": float}
+        - ``done``      : {"answer": str, "time_response": float, "_all_steps": list}
         - ``error``     : {"detail": str}
         """
         if not question or not question.strip():
-            yield _sse({"type": "error", "detail": "question must be non-empty"})
+            yield {"type": "error", "detail": "question must be non-empty"}
             return
 
         config, effective_trace_id = build_langfuse_config(thread_id, user_id=user_id, trace_id=trace_id)
         t0 = time.perf_counter()
 
-        # Splitter cho từng context — chỉ để LỌC BỎ literal <thinking> tag khỏi
-        # phần reasoning hiển thị (không leak tag ra UI). Cả 2 channel đều coi
-        # là reasoning vì câu trả lời cuối lấy riêng từ state.
-        splitters: dict[str, _ThinkingSplitter] = {}
+        strippers: dict[str, _ThinkingTagStripper] = {}
 
         try:
             async for event in self.graph.astream_events(
@@ -339,23 +288,23 @@ class ReActAgentEngine:
                 # ── Step trace (tool calls) — chỉ của sub-agents ──────────
                 if kind == "on_tool_start" and include_steps and not is_supervisor:
                     tool_input = event.get("data", {}).get("input", {})
-                    yield _sse({
+                    yield {
                         "type": "step",
                         "status": "tool_start",
                         "agent": name,
                         "tool": name,
                         "content": json.dumps(tool_input, ensure_ascii=False),
-                    })
+                    }
 
                 elif kind == "on_tool_end" and include_steps and not is_supervisor:
                     output = event.get("data", {}).get("output", "")
-                    yield _sse({
+                    yield {
                         "type": "step",
                         "status": "tool_end",
                         "agent": name,
                         "tool": name,
                         "content": str(output)[:500] if output else "",
-                    })
+                    }
 
                 # ── Reasoning streaming → thinking ────────────────────────
                 elif kind == "on_chat_model_stream":
@@ -369,39 +318,35 @@ class ReActAgentEngine:
                     if not text:
                         continue
 
-                    sp = splitters.setdefault(checkpoint_ns, _ThinkingSplitter())
-                    # Cả answer + think channel đều là reasoning live — gộp lại,
-                    # chỉ loại bỏ literal tag + [STATUS:] để không leak ra UI.
-                    for _channel, seg in sp.feed(text):
-                        clean = _STATUS_RE.sub("", seg)
-                        if clean.strip():
-                            agent = "supervisor" if is_supervisor else (node or "agent")
-                            yield _sse({"type": "thinking", "content": clean, "agent": agent})
-
-            # Flush splitter còn sót
-            for sp in splitters.values():
-                for _channel, seg in sp.flush():
-                    clean = _STATUS_RE.sub("", seg)
+                    stripper = strippers.setdefault(checkpoint_ns, _ThinkingTagStripper())
+                    clean = _STATUS_RE.sub("", stripper.feed(text))
                     if clean.strip():
-                        yield _sse({"type": "thinking", "content": clean, "agent": "agent"})
+                        agent = "supervisor" if is_supervisor else (node or "agent")
+                        yield {"type": "thinking", "content": clean, "agent": agent}
+
+            # Flush buffer còn sót
+            for stripper in strippers.values():
+                clean = _STATUS_RE.sub("", stripper.flush())
+                if clean.strip():
+                    yield {"type": "thinking", "content": clean, "agent": "agent"}
 
             # ── Câu trả lời cuối lấy từ graph state (giống run()) ─────────
             all_msgs = self.graph.get_state(config).values.get("messages", [])
             final_answer = _final_answer(all_msgs)
             if final_answer:
-                yield _sse({"type": "token", "content": final_answer, "agent": "supervisor"})
+                yield {"type": "token", "content": final_answer, "agent": "supervisor"}
 
             # Build steps chỉ cho turn hiện tại (độc lập với include_steps)
             all_steps = _build_steps_for_turn(all_msgs)
 
-            yield _sse({
+            yield {
                 "type": "done",
                 "answer": final_answer,
                 "time_response": round(time.perf_counter() - t0, 3),
                 "trace_id": effective_trace_id,
-                "_all_steps": all_steps,   # internal field — API layer dùng để lưu DB
-            })
+                "_all_steps": all_steps,   # internal field — API layer pops before SSE
+            }
 
         except Exception as exc:
             _log.exception("stream() error | thread_id=%s", thread_id)
-            yield _sse({"type": "error", "detail": str(exc)})
+            yield {"type": "error", "detail": str(exc)}
