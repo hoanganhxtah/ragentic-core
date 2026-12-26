@@ -15,7 +15,6 @@ sessions pick them up automatically.
 """
 
 import logging
-import os
 import time
 from typing import Union
 
@@ -113,23 +112,11 @@ def _format_tavily_results(raw: Union[dict, list, str], threshold: float) -> str
 
 
 def _client() -> TavilySearch:
-    """Lazily build and cache the Tavily search client.
-
-    Also applies HTTP/HTTPS proxy env vars (if configured) before constructing
-    the client so the underlying HTTP session honours them.
-    """
+    """Lazily build and cache the Tavily search client."""
     global _tavily
     if _tavily is None:
         if not web_search_settings.TAVILY_API_KEY:
             raise ValueError("TAVILY_API_KEY is required for web search.")
-
-        # Apply proxy settings to os.environ so requests / httpx picks them up.
-        # if web_search_settings.HTTP_PROXY:
-        #     os.environ.setdefault("HTTP_PROXY", web_search_settings.HTTP_PROXY)
-        #     _log.info("[tool:web_search] HTTP_PROXY set to %s", web_search_settings.HTTP_PROXY)
-        # if web_search_settings.HTTPS_PROXY:
-        #     os.environ.setdefault("HTTPS_PROXY", web_search_settings.HTTPS_PROXY)
-        #     _log.info("[tool:web_search] HTTPS_PROXY set to %s", web_search_settings.HTTPS_PROXY)
 
         _tavily = TavilySearch(
             max_results=web_search_settings.MAX_RESULTS,

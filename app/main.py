@@ -48,17 +48,13 @@ async def lifespan(app: FastAPI):
             stats.get("embedding_model"),
         )
 
-    # ── PostgreSQL pool + tạo bảng từ ORM model ─────────────────────────
+    # ── PostgreSQL engine + tạo bảng từ ORM model ─────────────────────────
     try:
-        await init_postgres_pool()
-        # Tạo bảng chat_messages nếu chưa có (đọc từ ORM entity, không raw SQL)
-        from sqlalchemy.ext.asyncio import create_async_engine as _create_engine
+        pg_engine = await init_postgres_pool()
         from app.entity.postgres_models import Base
-        from app.config.env.postgres_config import PostgresSettings
-        _sa_engine = _create_engine(PostgresSettings().get_sqlalchemy_url())
-        async with _sa_engine.begin() as conn:
+
+        async with pg_engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-        await _sa_engine.dispose()
         _log.info("Chat history storage ready (table: chat_messages)")
     except Exception as exc:
         _log.warning("PostgreSQL unavailable (%s) — chat history will not be saved", exc)

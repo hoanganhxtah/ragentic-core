@@ -1,20 +1,25 @@
-"""PostgreSQL settings — convention theo DB-service.
+"""PostgreSQL settings and SQLAlchemy async engine lifecycle.
 
-asyncpg pool + SQLAlchemy async engine + session factory.
-Prefix DB_POSTGRES_* dùng chung với DB-service.
+Prefix ``DB_POSTGRES_*`` matches DB-service convention.
 """
+
+from __future__ import annotations
 
 import logging
 from typing import Optional
 
-import asyncpg
-from asyncpg.pool import Pool
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 log = logging.getLogger(__name__)
 
-pool: Optional[Pool] = None
+_engine: Optional[AsyncEngine] = None
 _async_session_factory: Optional[async_sessionmaker[AsyncSession]] = None
 
 
@@ -33,15 +38,11 @@ class PostgresSettings(BaseSettings):
         extra="ignore",
     )
 
-    def get_asyncpg_dsn(self) -> str:
-        if self.DB_POSTGRES_URL and self.DB_POSTGRES_URL.startswith("postgresql"):
-            return self.DB_POSTGRES_URL
-        return (
-            f"postgresql://{self.DB_POSTGRES_USERNAME}:{self.DB_POSTGRES_PASSWORD}"
-            f"@{self.DB_POSTGRES_HOST}:{self.DB_POSTGRES_PORT}/{self.DB_POSTGRES_DATABASE}"
-        )
-
     def get_sqlalchemy_url(self) -> str:
+        if self.DB_POSTGRES_URL and self.DB_POSTGRES_URL.startswith("postgresql"):
+            if self.DB_POSTGRES_URL.startswith("postgresql+"):
+                return self.DB_POSTGRES_URL
+            return self.DB_POSTGRES_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
         return (
             f"postgresql+asyncpg://{self.DB_POSTGRES_USERNAME}"
             f":{self.DB_POSTGRES_PASSWORD}"
@@ -51,12 +52,15 @@ class PostgresSettings(BaseSettings):
 
 def get_async_session_factory() -> async_sessionmaker[AsyncSession]:
     if _async_session_factory is None:
-        raise RuntimeError("PostgreSQL session factory not initialized. Call init_postgres_pool() first.")
+        raise RuntimeError(
+            "PostgreSQL session factory not initialized. Call init_postgres_pool() first."
+        )
     return _async_session_factory
 
 
-async def init_postgres_pool() -> Pool:
-    global pool, _async_session_factory
+async def init_postgres_pool() -> AsyncEngine:
+    """Create the shared SQLAlchemy async engine and verify connectivity."""
+    global _engine, _async_session_factory
 
     settings = PostgresSettings()
     log.info(
@@ -66,32 +70,30 @@ async def init_postgres_pool() -> Pool:
         settings.DB_POSTGRES_DATABASE,
     )
 
-    pool = await asyncpg.create_pool(
-        host=settings.DB_POSTGRES_HOST,
-        port=settings.DB_POSTGRES_PORT,
-        database=settings.DB_POSTGRES_DATABASE,
-        user=settings.DB_POSTGRES_USERNAME,
-        password=settings.DB_POSTGRES_PASSWORD,
-        min_size=2,
-        max_size=10,
-        command_timeout=60,
+    engine = create_async_engine(
+        settings.get_sqlalchemy_url(),
+        pool_size=10,
+        max_overflow=20,
     )
+    try:
+        async with engine.connect() as conn:
+            version = await conn.scalar(text("SELECT version()"))
+            log.info("Connected to PostgreSQL: %s", (version or "")[:60])
+    except Exception:
+        await engine.dispose()
+        raise
 
-    async with pool.acquire() as conn:
-        version = await conn.fetchval("SELECT version()")
-        log.info("Connected to PostgreSQL: %s", version[:60])
-
-    # SQLAlchemy async engine dùng cho ORM (asyncpg driver)
-    engine = create_async_engine(settings.get_sqlalchemy_url(), pool_size=10, max_overflow=20)
+    _engine = engine
     _async_session_factory = async_sessionmaker(engine, expire_on_commit=False)
     log.info("SQLAlchemy async session factory initialized")
-
-    return pool
+    return engine
 
 
 async def close_postgres_pool() -> None:
-    global pool
-    if pool:
-        await pool.close()
-        log.info("PostgreSQL pool closed.")
-        pool = None
+    """Dispose the shared SQLAlchemy engine on shutdown."""
+    global _engine, _async_session_factory
+    if _engine is not None:
+        await _engine.dispose()
+        log.info("PostgreSQL engine disposed.")
+        _engine = None
+        _async_session_factory = None

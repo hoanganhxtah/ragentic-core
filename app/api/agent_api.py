@@ -1,3 +1,4 @@
+import json
 import logging
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
@@ -113,27 +114,18 @@ async def agent_stream_endpoint(request: AgentRequest):
         full_answer = ""
         time_response = 0.0
         all_steps: list = []
-        async for chunk in agent_engine.stream(
+        async for event in agent_engine.stream(
             request.question,
             request.thread_id,
             request.include_steps,
             user_id=request.user_id,
             trace_id=request.trace_id,
         ):
-            # Theo dõi done event để lưu DB sau khi stream xong
-            if '"type": "done"' in chunk or '"type":"done"' in chunk:
-                import json as _json
-                try:
-                    payload = _json.loads(chunk.removeprefix("data: ").strip())
-                    full_answer = payload.get("answer", "")
-                    time_response = payload.get("time_response", 0.0)
-                    all_steps = payload.get("_all_steps", [])  # steps từ engine.stream()
-                    # Xóa _all_steps trước khi gửi xuống client (internal field)
-                    payload.pop("_all_steps", None)
-                    chunk = f"data: {_json.dumps(payload, ensure_ascii=False)}\n\n"
-                except Exception:
-                    pass
-            yield chunk
+            if event.get("type") == "done":
+                full_answer = event.get("answer", "")
+                time_response = event.get("time_response", 0.0)
+                all_steps = event.pop("_all_steps", [])
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
         # Lưu lịch sử đầy đủ sau khi stream hoàn tất (best-effort)
         if full_answer:
